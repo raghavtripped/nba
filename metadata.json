@@ -1,0 +1,5 @@
+{
+  "name": "NBA Promo Validator",
+  "description": "A risk-managed decision console for validating NBA Half-Time payout structures. Not a prediction bot.",
+  "requestFramePermissions": []
+}
