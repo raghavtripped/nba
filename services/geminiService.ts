@@ -48,18 +48,19 @@ export const getLiveOdds = async (
   const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
   
   const prompt = `
-  Task: Find real-time moneyline odds for the NBA game: ${targetTeam} vs ${hedgeTeam}.
+  Task: Find current moneyline odds for the NBA game between ${targetTeam} and ${hedgeTeam}.
+
+  STEP 1: Perform a Google Search using EXACTLY this query string:
+  "${targetTeam} vs ${hedgeTeam} odds on this game on stake.com"
+
+  STEP 2: From the search results, identify the Moneyline (Winner) decimal odds for **${targetTeam}** specifically on Stake.com.
   
-  EXECUTION STEPS:
-  1. **Primary Search**: Perform a Google Search specifically for "Stake.com ${targetTeam} vs ${hedgeTeam} moneyline odds".
-  2. **Extraction**: Extract the decimal odds for **${targetTeam}** specifically from the Stake.com search result.
-  3. **Secondary Search**: Search for "best odds ${hedgeTeam} moneyline nba" to find the best hedge price (e.g. Pinnacle, FanDuel).
-  
-  OUTPUT REQUIREMENT:
-  Return ONLY a raw JSON object with no markdown formatting:
+  STEP 3: Identify the best Moneyline odds for **${hedgeTeam}** from stake.com.
+
+  Return ONLY a JSON object (no markdown, no code blocks, no text):
   {
-    "targetOdds": <number>, // The decimal odds for ${targetTeam} found on Stake.com
-    "hedgeOdds": <number>   // The best available odds for ${hedgeTeam} found elsewhere
+    "targetOdds": number, // The decimal odds for ${targetTeam} on Stake.com
+    "hedgeOdds": number   // The best available odds for ${hedgeTeam}
   }
   `;
 

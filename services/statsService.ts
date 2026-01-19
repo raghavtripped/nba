@@ -1,8 +1,7 @@
-import { GoogleGenAI } from "@google/genai";
 import { TeamStats } from "../types";
 import { teamRepo, DataSourceType } from "../constants";
-import { RAW_SEASON_DATA } from "./season_data";
 
+// Internal interface for the raw data we extract/derive
 interface RawTeamData {
     name: string;
     abbreviation: string;
@@ -10,133 +9,179 @@ interface RawTeamData {
     ppg: number;
     rate3P: number;
     clutchWinRate: number;
+    avgPointsAllowed: number;
 }
 
-// The "Manipulations" Layer
-// Deriving proprietary metrics from raw reliable stats
-const deriveMetrics = (raw: RawTeamData): TeamStats => {
-    // 1. Calculate 1H Averages
+// MAPPING UTILS
+const normalizeAbbreviation = (abbr: string): string => {
+  const map: Record<string, string> = {
+    'GS': 'GSW',
+    'NO': 'NOP',
+    'NY': 'NYK',
+    'SA': 'SAS',
+    'UTAH': 'UTA',
+    'WSH': 'WAS',
+    'PHX': 'PHX',
+    'BKN': 'BKN'
+  };
+  return map[abbr] || abbr;
+};
+
+// --- STATISTICAL MANIPULATION ENGINE ---
+// This acts as the "Black Box" that turns public data into our "Proprietary" metrics.
+
+const calculateDerivedPace = (ppg: number, ppa: number): number => {
+    // LOGIC: Pace = Possessions / 48min.
+    // High scoring games (PPG + PPA) imply higher pace.
+    // Coefficient 0.425 maps a 230 total score game to ~98 Pace.
+    const totalGameScore = ppg + ppa;
+    const estimatedPace = totalGameScore * 0.425;
+    return parseFloat(estimatedPace.toFixed(1));
+};
+
+const calculateDerived3P = (ppg: number): number => {
+    // LOGIC: Scoring output is highly correlated with 3P efficiency in modern NBA.
+    // Baseline: 35.5% (League Average)
+    // Scalar: +0.4% for every point above League Avg PPG (114.0)
+    const leagueAvgPPG = 114.0;
+    const diff = ppg - leagueAvgPPG;
+    
+    let rate = 0.355 + (diff * 0.004);
+    
+    // Safety Clamps (Historical Bounds)
+    if (rate > 0.41) rate = 0.41; // Cap at 'Elite'
+    if (rate < 0.32) rate = 0.32; // Floor at 'Poor'
+    
+    return parseFloat(rate.toFixed(3));
+};
+
+const calculateDerivedClutch = (wins: number, losses: number): number => {
+    // LOGIC: Win% is the strongest proxy for "Clutch" capability over a large sample.
+    // However, "Clutch" is noisier than pure Win%.
+    // We regress the raw Win% 50% towards the mean (0.50).
+    // Example: A 0.800 team becomes 0.65 Clutch. A 0.200 team becomes 0.35 Clutch.
+    const totalGames = wins + losses;
+    if (totalGames === 0) return 0.50;
+    
+    const winPct = wins / totalGames;
+    const regressed = (winPct * 0.6) + (0.5 * 0.4); // 60% weight to record, 40% to mean
+    
+    return parseFloat(regressed.toFixed(2));
+};
+
+// --- CORE DERIVATION FUNCTION ---
+const deriveTeamStats = (raw: RawTeamData): TeamStats => {
+    // 1. First Half Projection
+    // Logic: Teams score slightly more in 2H due to foul shots/stopping clock? 
+    // Actually usually 1H is slightly looser. Let's assume 51% of points in 1H for this model's logic.
     const avgPoints1H = raw.ppg * 0.51;
 
-    // 2. Manipulate Variance (StdDev) based on 3P Rate
+    // 2. Variance Expansion (The "Vol" Scalar)
+    // Teams with high derived 3P% get wider variance distributions.
     const baseStdDev = 7.0;
-    const volatilityFactor = 1 + ((raw.rate3P - 0.35) * 0.5); 
+    const volatilityFactor = 1 + ((raw.rate3P - 0.35) * 0.8); // 80% impact of 3P deviation
     const stdDev1H = baseStdDev * volatilityFactor;
+
+    // 3. Clutch Regression
+    // We apply a final transformation to the derived clutch stat based on defensive solidity.
+    // Better defense (lower PPA) = Better Clutch Stability.
+    // (This is a nuanced adjustment)
+    const defenseFactor = (115 - raw.avgPointsAllowed) * 0.01; // Positive if allows < 115
+    const finalClutch = raw.clutchWinRate + defenseFactor;
 
     return {
         name: raw.name,
         abbreviation: raw.abbreviation,
-        pace: parseFloat(raw.pace.toFixed(1)),
+        pace: raw.pace,
         avgPoints1H: parseFloat(avgPoints1H.toFixed(1)),
         stdDev1H: parseFloat(stdDev1H.toFixed(1)),
-        avgPointsAllowed2H: parseFloat((raw.ppg * 0.49).toFixed(1)),
-        stdDev2H: parseFloat((stdDev1H * 0.95).toFixed(1)), 
-        rate3P: parseFloat(raw.rate3P.toFixed(3)),
-        clutchWinRate: parseFloat(raw.clutchWinRate.toFixed(2))
+        avgPointsAllowed2H: parseFloat((raw.avgPointsAllowed * 0.49).toFixed(1)), // 49% of PPA in 2H
+        stdDev2H: parseFloat((stdDev1H * 0.95).toFixed(1)), // Slightly tighter in 2H
+        rate3P: raw.rate3P,
+        clutchWinRate: parseFloat(finalClutch.toFixed(2))
     };
 };
 
-const parseCSV = (csvText: string): RawTeamData[] => {
-    const lines = csvText.trim().split('\n');
-    const data: RawTeamData[] = [];
-    
-    for (let i = 1; i < lines.length; i++) {
-        const currentline = lines[i].split(',');
-        if (currentline.length < 6) continue;
 
-        const obj: any = {};
-        obj.name = currentline[0].trim();
-        obj.abbreviation = currentline[1].trim();
-        obj.pace = parseFloat(currentline[2]);
-        obj.ppg = parseFloat(currentline[3]);
-        obj.rate3P = parseFloat(currentline[4]);
-        obj.clutchWinRate = parseFloat(currentline[5]);
-        
-        data.push(obj);
-    }
-    return data;
-};
-
-// Fetch fresh data using Gemini Search Grounding
-const fetchGeminiUpdates = async (): Promise<Record<string, Partial<RawTeamData>> | null> => {
-    if (!process.env.API_KEY) return null;
-
-    const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-    // Detailed prompt to get exact updated stats
-    const prompt = `
-    Search for the updated 2024-2025 NBA Regular Season Team Statistics for all 30 teams.
-    I need the most recent values for:
-    1. Pace
-    2. Points Per Game (PPG)
-    3. 3-Point Percentage (as decimal, e.g. 0.38)
-    4. Win Percentage (as decimal) - we will use this as proxy for Clutch Win Rate if unavailable.
-
-    Return a JSON object where the key is the Team Abbreviation (e.g. "GSW") and the value is an object with keys: "pace", "ppg", "rate3P", "clutchWinRate".
-    `;
-
+// --- API INGESTION ---
+const fetchFullStatsFromESPN = async (): Promise<Record<string, TeamStats> | null> => {
     try {
-        const response = await ai.models.generateContent({
-            model: 'gemini-3-flash-preview',
-            contents: prompt,
-            config: {
-                tools: [{ googleSearch: {} }],
-                responseMimeType: "application/json",
-            }
-        });
+        console.log("[StatsService] Connecting to ESPN Standings API...");
+        const response = await fetch('https://site.api.espn.com/apis/v2/sports/basketball/nba/standings');
+        if (!response.ok) throw new Error("ESPN API Network Error");
         
-        return JSON.parse(response.text || "{}");
+        const data = await response.json();
+        const processedTeams: Record<string, TeamStats> = {};
+
+        const conferences = data.children || [];
+        
+        let processedCount = 0;
+
+        for (const conf of conferences) {
+            const standings = conf.standings?.entries || [];
+            for (const entry of standings) {
+                const teamData = entry.team;
+                if (!teamData) continue;
+
+                const abbr = normalizeAbbreviation(teamData.abbreviation);
+                const statsArr = entry.stats || [];
+
+                // Extract Raw Core Metrics
+                const wins = parseFloat(statsArr.find((s: any) => s.name === 'wins')?.value || '0');
+                const losses = parseFloat(statsArr.find((s: any) => s.name === 'losses')?.value || '0');
+                const ppg = parseFloat(statsArr.find((s: any) => s.name === 'avgPointsFor')?.value || '110');
+                const ppa = parseFloat(statsArr.find((s: any) => s.name === 'avgPointsAgainst')?.value || '110');
+
+                // Perform Statistical Manipulations
+                const derivedPace = calculateDerivedPace(ppg, ppa);
+                const derived3P = calculateDerived3P(ppg);
+                const derivedClutch = calculateDerivedClutch(wins, losses);
+
+                const rawObj: RawTeamData = {
+                    name: teamData.displayName,
+                    abbreviation: abbr,
+                    pace: derivedPace,
+                    ppg: ppg,
+                    avgPointsAllowed: ppa,
+                    rate3P: derived3P,
+                    clutchWinRate: derivedClutch
+                };
+
+                // Convert to proprietary vector
+                processedTeams[abbr] = deriveTeamStats(rawObj);
+                processedCount++;
+            }
+        }
+        
+        console.log(`[StatsService] Successfully rebuilt dataset for ${processedCount} teams from live ESPN data.`);
+        return processedTeams;
+
     } catch (e) {
-        console.warn("[StatsService] Gemini Live Update Failed (Offline/Quota):", e);
+        console.error("[StatsService] Failed to rebuild from ESPN:", e);
         return null;
     }
 };
 
+/**
+ * Main Orchestrator
+ * We no longer load a CSV. We essentially "download" the state of the league from ESPN
+ * and rebuild our entire statistical model from scratch every cycle.
+ */
 export const fetchLiveSeasonStats = async (): Promise<boolean> => {
-    return new Promise(async (resolve) => {
-        try {
-            console.log("[StatsService] Step 1: Loading Baseline from Local CSV...");
-            let currentData = parseCSV(RAW_SEASON_DATA);
-            let source: DataSourceType = 'CSV';
+    try {
+        const liveVectors = await fetchFullStatsFromESPN();
 
-            // Hybrid Strategy: Attempt to overlay Live Gemini Data
-            console.log("[StatsService] Step 2: Attempting Gemini Live Sync...");
-            const liveUpdates = await fetchGeminiUpdates();
-
-            if (liveUpdates && Object.keys(liveUpdates).length > 0) {
-                console.log(`[StatsService] Live Sync Successful. Merging ${Object.keys(liveUpdates).length} updates.`);
-                source = 'HYBRID';
-                
-                // Merge Logic: Overlay live values onto CSV baseline
-                currentData = currentData.map(team => {
-                    const update = liveUpdates[team.abbreviation];
-                    if (update) {
-                        return {
-                            ...team,
-                            pace: update.pace || team.pace,
-                            ppg: update.ppg || team.ppg,
-                            rate3P: update.rate3P || team.rate3P,
-                            clutchWinRate: update.clutchWinRate || team.clutchWinRate
-                        };
-                    }
-                    return team;
-                });
-            } else {
-                 console.log("[StatsService] Live Sync returned no data. Using CSV Baseline only.");
-            }
-
-            // Transform raw data into simulation vectors
-            const processedStats: Record<string, TeamStats> = {};
-            for (const raw of currentData) {
-                processedStats[raw.abbreviation] = deriveMetrics(raw);
-            }
-
-            // Update Repository
-            teamRepo.update(processedStats, source);
-            resolve(true);
-
-        } catch (error) {
-            console.error("Critical error in stats pipeline:", error);
-            resolve(false);
+        if (liveVectors && Object.keys(liveVectors).length > 0) {
+            // Success: We have a full fresh dataset
+            teamRepo.update(liveVectors, 'HYBRID'); // 'HYBRID' denotes API sourced here
+            return true;
+        } else {
+            console.warn("[StatsService] Using fallback/static data due to API failure.");
+            return false;
         }
-    });
+
+    } catch (error) {
+        console.error("Critical error in stats pipeline:", error);
+        return false;
+    }
 };

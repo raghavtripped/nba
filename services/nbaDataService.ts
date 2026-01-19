@@ -36,7 +36,6 @@ const normalizeAbbreviation = (abbr: string): string => {
     'SA': 'SAS',
     'UTAH': 'UTA',
     'WSH': 'WAS',
-    // Add ESPN specific quirks here
   };
   return map[abbr] || abbr;
 };
@@ -69,7 +68,6 @@ const findTeamInDb = (rawAbbr: string): TeamStats => {
   };
 };
 
-// Helper to format YYYYMMDD
 const formatDate = (date: Date): string => {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -79,7 +77,6 @@ const formatDate = (date: Date): string => {
 
 export const fetchLiveSchedule = async (): Promise<Matchup[]> => {
   try {
-    // Construct date range: Today -> Today + 7 days
     const startDate = new Date();
     const endDate = new Date();
     endDate.setDate(startDate.getDate() + 7);
@@ -87,7 +84,16 @@ export const fetchLiveSchedule = async (): Promise<Matchup[]> => {
     const datesParam = `${formatDate(startDate)}-${formatDate(endDate)}`;
     const url = `${BASE_URL}?dates=${datesParam}&limit=200`;
 
-    const response = await fetch(url);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000); // 8s timeout
+
+    const response = await fetch(url, { signal: controller.signal });
+    clearTimeout(timeoutId);
+    
+    if (!response.ok) {
+        throw new Error(`ESPN API returned ${response.status}`);
+    }
+
     const data = await response.json();
     const events: ESPNEvent[] = data.events || [];
 

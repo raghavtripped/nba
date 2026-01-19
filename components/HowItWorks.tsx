@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, Calculator, Sigma, TrendingUp, GraduationCap, Server, Database, Activity, GitCommit, ArrowLeftRight, HelpCircle, BrainCircuit, LineChart } from 'lucide-react';
+import { BookOpen, Calculator, Sigma, TrendingUp, GraduationCap, Server, Database, Activity, GitCommit, ArrowLeftRight, HelpCircle, BrainCircuit, LineChart, Globe } from 'lucide-react';
 
 const HowItWorks: React.FC = () => {
   return (
@@ -87,28 +87,28 @@ const HowItWorks: React.FC = () => {
                     <div className="bg-blue-50 w-10 h-10 rounded-full flex items-center justify-center mb-3">
                         <Database className="text-blue-600" size={20} />
                     </div>
-                    <h3 className="font-bold text-slate-800 text-sm mb-2">1. The Baseline (CSV)</h3>
+                    <h3 className="font-bold text-slate-800 text-sm mb-2">1. The Baseline (Repository)</h3>
                     <p className="text-xs text-slate-500 leading-relaxed">
-                        We maintain a rigorous local database of 2024-25 Season Averages. This acts as our "Ground Truth" ensuring the app works instantly and deterministically.
+                        We maintain an initial in-memory database of defaults to ensure the system handles cold-starts gracefully if APIs are unreachable.
                     </p>
                 </div>
                 <div className="border border-slate-200 rounded-lg p-5 hover:shadow-md transition-shadow">
                     <div className="bg-purple-50 w-10 h-10 rounded-full flex items-center justify-center mb-3">
-                        <Activity className="text-purple-600" size={20} />
+                        <Globe className="text-purple-600" size={20} />
                     </div>
-                    <h3 className="font-bold text-slate-800 text-sm mb-2">2. The Pulse (Gemini Live)</h3>
+                    <h3 className="font-bold text-slate-800 text-sm mb-2">2. The Pulse (ESPN API)</h3>
                     <p className="text-xs text-slate-500 leading-relaxed">
-                        After every game, we ask Google's Gemini AI to search the web for the latest stats (Pace, Clutch %, Injuries). These "Live Updates" overwrite our CSV baseline.
+                        We connect directly to ESPN's public endpoints to fetch live records and scoring data. This allows us to rebuild the dataset automatically after every match.
                     </p>
                 </div>
                 <div className="border border-slate-200 rounded-lg p-5 hover:shadow-md transition-shadow">
                     <div className="bg-amber-50 w-10 h-10 rounded-full flex items-center justify-center mb-3">
                         <GitCommit className="text-amber-600" size={20} />
                     </div>
-                    <h3 className="font-bold text-slate-800 text-sm mb-2">3. The Vector</h3>
+                    <h3 className="font-bold text-slate-800 text-sm mb-2">3. The Derivation</h3>
                     <p className="text-xs text-slate-500 leading-relaxed">
-                        We combine these into a "Team Vector": <br/>
-                        <code className="bg-slate-100 px-1 rounded text-slate-700 mt-1 block w-fit">{'[Mean_Pts, StdDev, 3P_Rate, Clutch%]'}</code>
+                        We don't just copy stats. We mathematically derive our proprietary metrics: <br/>
+                        <code className="bg-slate-100 px-1 rounded text-slate-700 mt-1 block w-fit">{'Clutch% = f(Win%, PPA)'}</code>
                     </p>
                 </div>
             </div>

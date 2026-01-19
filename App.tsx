@@ -6,7 +6,7 @@ import { fetchLiveSchedule } from './services/nbaDataService';
 import { fetchLiveSeasonStats } from './services/statsService';
 import { teamRepo } from './constants';
 import { Matchup, BetRecord } from './types';
-import { ShieldCheck, TerminalSquare, Info, History, Wifi, Archive, RefreshCw, BookOpen, Database, Zap, FileText, Globe } from 'lucide-react';
+import { ShieldCheck, TerminalSquare, History, Archive, RefreshCw, BookOpen, Zap, Globe, Activity } from 'lucide-react';
 
 type Tab = 'validator' | 'history' | 'archive' | 'strategy';
 
@@ -18,7 +18,6 @@ const App: React.FC = () => {
   const [upcomingMatches, setUpcomingMatches] = useState<Matchup[]>([]);
   const [archivedMatches, setArchivedMatches] = useState<Matchup[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [lastRefreshed, setLastRefreshed] = useState<string>('');
   
   // Repo State
   const [repoStatus, setRepoStatus] = useState(teamRepo.getStatus());
@@ -28,11 +27,10 @@ const App: React.FC = () => {
   const performFullSync = async () => {
      setIsLoading(true);
      
-     // 1. Stats Sync (Hybrid: CSV + Gemini)
-     // We run this every refresh to catch post-match updates
+     // 1. Stats Sync (Rebuild from ESPN)
      if (!isSyncingStats) {
          setIsSyncingStats(true);
-         await fetchLiveSeasonStats(); // This updates the singleton teamRepo
+         await fetchLiveSeasonStats(); 
          setRepoStatus(teamRepo.getStatus());
          setIsSyncingStats(false);
      }
@@ -45,7 +43,6 @@ const App: React.FC = () => {
      
      setUpcomingMatches(active);
      setArchivedMatches(past);
-     setLastRefreshed(new Date().toLocaleTimeString());
      setIsLoading(false);
   };
 
@@ -53,8 +50,7 @@ const App: React.FC = () => {
     performFullSync();
     
     // Auto-Refresh Loop (5 minutes)
-    // This keeps both the schedule AND the team stats fresh
-    const interval = setInterval(performFullSync, 300000);
+    const interval = setInterval(() => performFullSync(), 300000);
     return () => clearInterval(interval);
   }, []);
 
@@ -71,18 +67,17 @@ const App: React.FC = () => {
   };
 
   const getDataSourceLabel = () => {
-      if (isSyncingStats) return "SYNCING...";
+      if (isSyncingStats) return "REBUILDING DATASET...";
       switch (repoStatus.dataSource) {
-          case 'HYBRID': return "HYBRID: CSV + LIVE";
-          case 'CSV': return "LOCAL CSV (OFFLINE)";
-          default: return "FALLBACK VECTORS";
+          case 'HYBRID': return "ESPN LIVE (DERIVED)";
+          default: return "STATIC FALLBACK";
       }
   };
 
   const getDataSourceIcon = () => {
       if (isSyncingStats) return <RefreshCw size={10} className="animate-spin" />;
-      if (repoStatus.dataSource === 'HYBRID') return <Globe size={10} />;
-      return <FileText size={10} />;
+      if (repoStatus.dataSource === 'HYBRID') return <Activity size={10} />;
+      return <Globe size={10} />;
   };
 
   const renderTabContent = () => {
@@ -96,8 +91,8 @@ const App: React.FC = () => {
               <div>
                 <h3 className="text-sm font-bold text-slate-900">System Operator Briefing</h3>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed max-w-3xl">
-                  <strong className="text-indigo-600">Hybrid Data Engine:</strong> System loads baseline stats from local CSV, then overlays live updates via Gemini Search after every cycle.
-                  <strong className="text-amber-600 ml-1">Action Required:</strong> Manually input real-time odds for calculations.
+                  <strong className="text-indigo-600">Auto-Derived Data Engine:</strong> The system now connects directly to ESPN, downloads raw game data, and mathematically derives proprietary metrics (Pace, 3P%, Clutch) in real-time.
+                  <strong className="text-amber-600 ml-1">Status:</strong> Fully Autonomous. No manual CSV required.
                 </p>
               </div>
             </div>
@@ -113,21 +108,23 @@ const App: React.FC = () => {
                  {/* Stats Status Indicator */}
                  <div className={`flex items-center gap-1 text-[10px] font-mono px-2 py-1 rounded border transition-colors
                     ${repoStatus.dataSource === 'HYBRID' 
-                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200' 
-                        : 'bg-amber-50 text-amber-700 border-amber-200'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
+                        : 'bg-slate-50 text-slate-500 border-slate-200'
                     }`}>
                     {getDataSourceIcon()}
                     {getDataSourceLabel()}
                  </div>
 
-                 <button 
-                    onClick={performFullSync}
-                    disabled={isLoading}
-                    className="flex items-center gap-2 text-xs text-indigo-600 hover:text-indigo-500 transition-colors"
-                >
-                    <RefreshCw size={14} className={isLoading ? "animate-spin" : ""} />
-                    {isLoading ? "Fetching..." : `Refreshed: ${lastRefreshed}`}
-                </button>
+                 <div className="flex items-center gap-2 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+                     <button 
+                        onClick={() => performFullSync()}
+                        disabled={isLoading}
+                        className="px-2 py-1 flex items-center gap-2 text-xs font-bold text-indigo-600 hover:text-indigo-500 hover:bg-white rounded-md transition-all"
+                    >
+                        <RefreshCw size={14} className={isLoading ? "animate-spin" : ""} />
+                        {isLoading ? "Fetching..." : "Force Sync"}
+                    </button>
+                 </div>
               </div>
             </div>
 
